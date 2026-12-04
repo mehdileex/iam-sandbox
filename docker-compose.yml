@@ -1,0 +1,108 @@
+# iam-sandbox — fully local, minimal resources. Everything binds to localhost.
+# Services: iam (FastAPI + SQLAlchemy + SQLite) + ttt-api (simulated Symfony) + mailpit.
+name: iam-sandbox
+
+services:
+  iam:
+    build: ./iam
+    container_name: iam-sandbox-iam
+    environment:
+      DATABASE_URL: sqlite:////data/iam.db
+      KEYS_DIR: /data/keys
+      ISSUER: ${IAM_ISSUER:-iam-sandbox}
+      AUDIENCE: ${IAM_AUDIENCE:-ttt}
+      ACCESS_TOKEN_TTL_SECONDS: ${ACCESS_TOKEN_TTL_SECONDS:-900}
+      REFRESH_TOKEN_TTL_SECONDS: ${REFRESH_TOKEN_TTL_SECONDS:-86400}
+      SMTP_HOST: mailpit
+      SMTP_PORT: 1025
+      SMTP_FROM: iam-sandbox@example.test
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8001}
+      IR_TENANT_SLUG: ir
+      IR_TENANT_NAME: IR
+      SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL:-admin@ir.example}
+      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-Sandbox-Admin-123!}
+      SEED_USER_EMAIL: ${SEED_USER_EMAIL:-expert@ir.example}
+      SEED_USER_PASSWORD: ${SEED_USER_PASSWORD:-Sandbox-User-123!}
+      SEED_SERVICE_CLIENT_ID: ttt-api
+      SEED_SERVICE_CLIENT_SECRET: ${TTT_API_CLIENT_SECRET:-synthetic-ttt-api-secret}
+    volumes:
+      - iam-data:/data
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      mailpit:
+        condition: service_started
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 384M
+
+  ttt-api:
+    build: ./ttt-api
+    container_name: iam-sandbox-ttt-api
+    environment:
+      IAM_BASE_URL: http://iam:8000
+      TTT_API_CLIENT_ID: ttt-api
+      TTT_API_CLIENT_SECRET: ${TTT_API_CLIENT_SECRET:-synthetic-ttt-api-secret}
+      IAM_ISSUER: ${IAM_ISSUER:-iam-sandbox}
+      IAM_AUDIENCE: ${IAM_AUDIENCE:-ttt}
+      MAILPIT_API_URL: http://mailpit:8025
+      SEED_USER_EMAIL: ${SEED_USER_EMAIL:-expert@ir.example}
+      SEED_USER_PASSWORD: ${SEED_USER_PASSWORD:-Sandbox-User-123!}
+      SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL:-admin@ir.example}
+      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-Sandbox-Admin-123!}
+    ports:
+      - "127.0.0.1:8001:8001"
+    depends_on:
+      iam:
+        condition: service_started
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 256M
+
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: iam-sandbox-mailpit
+    ports:
+      - "127.0.0.1:8025:8025"   # web UI
+      - "127.0.0.1:1025:1025"   # SMTP
+    environment:
+      MP_MAX_MESSAGES: 500
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 128M
+
+  tests:
+    image: python:3.13-slim
+    profiles: ["test"]
+    depends_on:
+      iam:
+        condition: service_started
+      ttt-api:
+        condition: service_started
+      mailpit:
+        condition: service_started
+    environment:
+      IAM_BASE_URL: http://iam:8000
+      TTT_API_BASE_URL: http://ttt-api:8001
+      MAILPIT_API_URL: http://mailpit:8025
+      SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL:-admin@ir.example}
+      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-Sandbox-Admin-123!}
+      SEED_USER_EMAIL: ${SEED_USER_EMAIL:-expert@ir.example}
+      SEED_USER_PASSWORD: ${SEED_USER_PASSWORD:-Sandbox-User-123!}
+      TTT_API_CLIENT_ID: ttt-api
+      TTT_API_CLIENT_SECRET: ${TTT_API_CLIENT_SECRET:-synthetic-ttt-api-secret}
+    volumes:
+      - ./tests:/tests:ro
+    command: sh -c "pip install -q --no-cache-dir pytest httpx && python -m pytest /tests -q"
+
+volumes:
+  iam-data:

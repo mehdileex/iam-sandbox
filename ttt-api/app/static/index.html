@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>iam-sandbox · TTT-430</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+<header class="app">
+  <div>
+    <h1>iam-sandbox <span class="muted">· TTT-430 Gestion des rôles Backoffice</span></h1>
+    <div class="sub">local · synthetic data · RS256 JWT · FastAPI + SQLAlchemy + SQLite + Mailpit</div>
+  </div>
+  <div class="spacer"></div>
+  <span class="pill" id="pill-iam">IAM …</span>
+  <span class="pill" id="pill-ttt">TTT-API …</span>
+  <a class="pill" href="/docs" onclick="window.open('http://localhost:8000/docs');return false;">IAM Swagger</a>
+  <a class="pill" href="/docs" id="ttt-docs">TTT-API Swagger</a>
+  <a class="pill" href="http://localhost:8025" target="_blank">Mailpit</a>
+</header>
+
+<div class="layout">
+  <nav class="side">
+    <div class="section">Playground</div>
+    <button data-tab="scenarios" class="active">Scenarios</button>
+    <button data-tab="auth">Login simulator</button>
+    <button data-tab="inspector">HTTP inspector</button>
+    <button data-tab="authz">Endpoint authorization</button>
+    <button data-tab="reset">Password reset</button>
+    <div class="section">Management</div>
+    <button data-tab="users">Users</button>
+    <button data-tab="profiles">Profiles</button>
+    <button data-tab="roles">Roles</button>
+    <button data-tab="tenants">Tenants</button>
+    <button data-tab="service">Service accounts</button>
+    <div class="section">Sandbox</div>
+    <button data-tab="settings">Settings &amp; latency</button>
+    <button data-tab="docs">Docs &amp; links</button>
+  </nav>
+
+  <main id="main">
+    <!-- ============ SCENARIOS ============ -->
+    <section id="tab-scenarios" class="tab">
+      <h2>Interactive scenarios</h2>
+      <p class="muted">One click = real HTTP calls. Every hop is recorded (sanitized) in the <b>HTTP inspector</b>.</p>
+      <div class="chain">
+        <div class="actor"><div class="t">TTT Admin frontend</div><div class="s">this playground</div></div>
+        <div class="arrow">→</div>
+        <div class="actor"><div class="t">TTT API Symfony</div><div class="s">simulated adapter · validates JWT · checks permissions · owns assignments</div></div>
+        <div class="arrow">→</div>
+        <div class="actor"><div class="t">IAM Python</div><div class="s">source of truth · identities + roles · issues RS256 JWTs</div></div>
+      </div>
+      <div class="scen" id="scen-list"></div>
+      <h3>Last scenario exchanges</h3>
+      <div id="scen-exchanges" class="muted small">Run a scenario to see its sequence.</div>
+    </section>
+
+    <!-- ============ AUTH SIMULATOR ============ -->
+    <section id="tab-auth" class="tab" style="display:none">
+      <h2>Login simulator</h2>
+      <div class="split">
+        <div class="card">
+          <h3>Backoffice login (frontend → TTT-API → IAM)</h3>
+          <div class="field"><label>Tenant</label><input id="login-tenant" value="ir" /></div>
+          <div class="field"><label>Email</label><input id="login-email" value="expert@ir.example" /></div>
+          <div class="field"><label>Password</label><input id="login-password" type="password" value="Sandbox-User-123!" /></div>
+          <div class="row">
+            <button class="btn primary" id="btn-login">Login</button>
+            <button class="btn" id="btn-refresh">Refresh token</button>
+            <button class="btn danger" id="btn-logout">Logout</button>
+            <button class="btn" id="btn-me">GET /me</button>
+          </div>
+          <p class="muted small">Synthetic test credentials. Real tokens are generated locally. Passwords are never echoed.</p>
+        </div>
+        <div class="card">
+          <h3>Session</h3>
+          <div id="session-info" class="muted small">Not logged in.</div>
+          <div class="row" style="margin-top:10px">
+            <div><div class="muted small">Access token expires in</div><div class="countdown safe" id="countdown">—</div></div>
+          </div>
+          <div class="field" style="margin-top:10px"><label>Access token (JWT)</label><textarea class="mono" id="token-view" rows="4" readonly style="width:100%"></textarea></div>
+        </div>
+      </div>
+
+      <h3>JWT decoder</h3>
+      <div class="card">
+        <div class="row tight"><input class="mono" id="jwt-input" placeholder="paste a JWT…" style="flex:1;min-width:260px"/><button class="btn small" id="jwt-decode">Decode</button></div>
+        <div class="grid2" id="jwt-out" style="margin-top:10px"></div>
+        <div id="jwt-roles"></div>
+      </div>
+    </section>
+
+    <!-- ============ INSPECTOR ============ -->
+    <section id="tab-inspector" class="tab" style="display:none">
+      <h2>Real-time HTTP exchange inspector</h2>
+      <p class="muted small">Sanitized: passwords, secrets, tokens and JWTs are redacted. Shows initiator, JWT validator, permission checker, error handler, status, duration.</p>
+      <div class="row"><button class="btn small" id="ins-clear">Clear</button><label class="small"><input type="checkbox" id="ins-autoscroll" checked style="min-width:0"> auto-scroll</label><span class="muted small" id="ins-count"></span></div>
+      <div id="ins-list"></div>
+    </section>
+
+    <!-- ============ AUTHZ ============ -->
+    <section id="tab-authz" class="tab" style="display:none">
+      <h2>Endpoint authorization simulator</h2>
+      <p class="muted small">Simulated Symfony authenticator + voter: validate JWT (RS256/JWKS) → confirm user active in IAM → TTT permission map → universe check. <b>TTT decides, not IAM.</b></p>
+      <div class="card">
+        <div class="row">
+          <div class="field"><label>Token</label><input class="mono" id="az-token" placeholder="Bearer token (defaults to current session)" style="min-width:300px"/></div>
+          <div class="field"><label>Method</label><select id="az-method"><option>GET</option><option>POST</option><option>PUT</option><option>PATCH</option><option>DELETE</option></select></div>
+          <div class="field"><label>Endpoint</label><input id="az-endpoint" value="/ttt/api/appointments" style="min-width:240px"/></div>
+          <div class="field"><label>Universe</label><select id="az-universe"><option value="">auto</option><option value="backoffice">backoffice</option><option value="application">application</option></select></div>
+          <button class="btn primary" id="az-run">Simulate</button>
+        </div>
+      </div>
+      <div class="card"><h3>Permission map (TTT)</h3><pre class="json" id="az-map">…</pre></div>
+      <div id="az-result"></div>
+    </section>
+
+    <!-- ============ RESET ============ -->
+    <section id="tab-reset" class="tab" style="display:none">
+      <h2>Password reset simulation</h2>
+      <div class="split">
+        <div class="card">
+          <h3>1 · Forgot password</h3>
+          <div class="field"><label>Email</label><input id="fp-email" value="expert@ir.example"/></div>
+          <button class="btn primary" id="fp-send">Send reset email</button>
+          <p class="muted small">A synthetic email lands in <a href="http://localhost:8025" target="_blank">Mailpit</a>. Response never reveals whether the account exists.</p>
+          <pre class="json" id="fp-out"></pre>
+        </div>
+        <div class="card">
+          <h3>2 · Reset password</h3>
+          <div class="field"><label>Token (from email)</label><input class="mono" id="rs-token"/></div>
+          <div class="field"><label>New password</label><input id="rs-password" type="password" value="Sandbox-New-123!"/></div>
+          <button class="btn primary" id="rs-send">Reset password</button>
+          <p class="muted small">Single-use + expiring token. All sessions revoked.</p>
+          <pre class="json" id="rs-out"></pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ USERS ============ -->
+    <section id="tab-users" class="tab" style="display:none">
+      <h2>Users <span class="muted small">(Backoffice · IAM source of truth · exactly one profile each)</span></h2>
+      <div class="card row">
+        <button class="btn small" id="u-reload">Reload</button>
+        <input id="u-q" placeholder="search email/name" style="min-width:200px"/>
+        <select id="u-role"><option value="">any role/aptitude</option></select>
+        <select id="u-status"><option value="">any status</option><option>active</option><option>pending_activation</option><option>disabled</option></select>
+        <span class="spacer"></span><span class="muted small" id="u-count"></span>
+      </div>
+      <div class="card">
+        <h3>Create user</h3>
+        <div class="row">
+          <input id="u-email" placeholder="email@ir.example"/>
+          <input id="u-name" placeholder="Full name"/>
+          <input id="u-password" type="password" placeholder="password (blank → first connection)"/>
+          <select id="u-profile"></select>
+          <select id="u-newstatus"><option value="pending_activation">pending_activation (email)</option><option value="active">active</option></select>
+          <button class="btn primary small" id="u-create">Create</button>
+        </div>
+      </div>
+      <table id="u-table"><thead><tr><th>Email</th><th>Name</th><th>Profile</th><th>Roles (from profile)</th><th>Status</th><th>Actions</th></tr></thead><tbody></tbody></table>
+    </section>
+
+    <!-- ============ PROFILES ============ -->
+    <section id="tab-profiles" class="tab" style="display:none">
+      <h2>Profiles <span class="muted small">(named role bundles · roles inherited by users)</span></h2>
+      <div class="card">
+        <h3>Create profile</h3>
+        <div class="row"><input id="p-slug" placeholder="slug"/><input id="p-name" placeholder="name"/><input id="p-desc" placeholder="description"/><button class="btn primary small" id="p-create">Create</button></div>
+      </div>
+      <div id="p-list"></div>
+    </section>
+
+    <!-- ============ ROLES ============ -->
+    <section id="tab-roles" class="tab" style="display:none">
+      <h2>Roles <span class="muted small">(aptitudes: expert · appointment_handler · conversation_manager · pilot · perimeter_administrator)</span></h2>
+      <div class="card">
+        <h3>Create role</h3>
+        <div class="row"><input id="r-name" placeholder="name"/><input id="r-label" placeholder="label"/><label class="small"><input type="checkbox" id="r-aptitude" style="min-width:0"> aptitude</label><button class="btn primary small" id="r-create">Create</button></div>
+      </div>
+      <table id="r-table"><thead><tr><th>Name</th><th>Label</th><th>Aptitude</th><th>Description</th><th>Actions</th></tr></thead><tbody></tbody></table>
+    </section>
+
+    <!-- ============ TENANTS ============ -->
+    <section id="tab-tenants" class="tab" style="display:none">
+      <h2>Tenants <span class="muted small">(dedicated IR tenant · 'ir')</span></h2>
+      <div class="card"><div class="row"><input id="t-slug" placeholder="slug"/><input id="t-name" placeholder="name"/><input id="t-kind" placeholder="kind" value="customer"/><button class="btn primary small" id="t-create">Create tenant</button></div></div>
+      <table id="t-table"><thead><tr><th>Slug</th><th>Name</th><th>Kind</th><th>ID</th></tr></thead><tbody></tbody></table>
+    </section>
+
+    <!-- ============ SERVICE ACCOUNTS ============ -->
+    <section id="tab-service" class="tab" style="display:none">
+      <h2>Service accounts <span class="muted small">(non-human · client credentials · scopes)</span></h2>
+      <div class="card"><div class="row"><input id="sa-name" placeholder="name"/><input id="sa-client-id" placeholder="client_id (optional)"/><input id="sa-scopes" placeholder="scopes, comma separated" value="iam:users:read,users:read-by-aptitude" style="min-width:280px"/><button class="btn primary small" id="sa-create">Create</button></div>
+      <pre class="json" id="sa-created" style="display:none"></pre></div>
+      <table id="sa-table"><thead><tr><th>client_id</th><th>Name</th><th>Scopes</th><th>Active</th><th>Actions</th></tr></thead><tbody></tbody></table>
+    </section>
+
+    <!-- ============ SETTINGS ============ -->
+    <section id="tab-settings" class="tab" style="display:none">
+      <h2>Sandbox settings</h2>
+      <div class="split">
+        <div class="card">
+          <h3>Simulated TTT-API knobs</h3>
+          <div class="field"><label>Artificial latency per hop (ms)</label><input type="number" id="cfg-latency" value="0" min="0" max="5000"/></div>
+          <div class="field"><label>Simulated IAM failure mode</label><select id="cfg-failure"><option value="none">none</option><option value="error_500">error_500</option><option value="timeout">timeout</option></select></div>
+          <label class="small"><input type="checkbox" id="cfg-iam-up" checked style="min-width:0"> IAM available (uncheck = simulated outage)</label>
+          <div class="row" style="margin-top:10px"><button class="btn primary small" id="cfg-save">Save</button><button class="btn small" id="cfg-reload">Reload</button></div>
+        </div>
+        <div class="card">
+          <h3>Token expiration (IAM runtime, admin)</h3>
+          <div class="field"><label>Access token TTL (seconds; default 900 = 15 min)</label><input type="number" id="cfg-ttl" value="900" min="1" max="86400"/></div>
+          <button class="btn primary small" id="cfg-ttl-save">Apply</button>
+          <p class="muted small">Requires admin login (admin@ir.example). Forwarded to IAM <code>/auth/config</code>.</p>
+          <h3>Admin session</h3>
+          <div class="row"><button class="btn small" id="adm-login">Login admin@ir.example</button><span class="muted small" id="adm-status">not logged in</span></div>
+        </div>
+      </div>
+      <div class="card"><h3>Current effective config</h3><pre class="json" id="cfg-view">…</pre></div>
+    </section>
+
+    <!-- ============ DOCS ============ -->
+    <section id="tab-docs" class="tab" style="display:none">
+      <h2>Docs &amp; links</h2>
+      <div class="card">
+        <ul>
+          <li><a href="http://localhost:8000/docs" target="_blank">IAM Python — Swagger/OpenAPI</a></li>
+          <li><a href="http://localhost:8001/docs" target="_blank">TTT API Symfony (simulated) — Swagger/OpenAPI</a></li>
+          <li><a href="http://localhost:8025" target="_blank">Mailpit — captured emails</a></li>
+          <li><a href="http://localhost:8000/.well-known/jwks.json" target="_blank">JWKS (.well-known/jwks.json)</a></li>
+        </ul>
+        <h3>Test credentials (synthetic)</h3>
+        <pre class="json">admin@ir.example / Sandbox-Admin-123!
+expert@ir.example / Sandbox-User-123!
+pilot@ir.example / Sandbox-User-123!
+
+service account: ttt-api / synthetic-ttt-api-secret
+scopes: iam:users:read, users:read-by-aptitude, iam:admin
+
+tenant: ir (dedicated IR tenant)</pre>
+        <h3>Actor model</h3>
+        <div class="chain">
+          <div class="actor"><div class="t">TTT Admin frontend</div></div><div class="arrow">→</div>
+          <div class="actor"><div class="t">TTT API Symfony</div><div class="s">simulated</div></div><div class="arrow">→</div>
+          <div class="actor"><div class="t">IAM Python</div></div>
+        </div>
+        <p class="muted small">Project docs: <code>README.md</code>, <code>docs/architecture.md</code>, <code>docs/sequences.md</code>, <code>docs/epic-mapping.md</code>, <code>docs/iam-contract.md</code>, <code>docs/assumptions.md</code>.</p>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div class="toast" id="toast"></div>
+<script src="/app.js"></script>
+</body>
+</html>
